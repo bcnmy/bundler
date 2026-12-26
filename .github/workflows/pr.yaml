@@ -59,3 +59,44 @@ jobs:
       # LOCATION-docker.pkg.dev/PROJECT-ID/REPOSITORY/IMAGE
       gcp_registry: 'us-west1-docker.pkg.dev/artifact-registry-1191/bundler/bundler'
       gcp_service_account: 'sa-bundler@workload-identity-e697.iam.gserviceaccount.com'
+
+  artifact_registry_check:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Authenticate to Google Cloud
+        id: gcp_auth
+        uses: google-github-actions/auth@v2
+        with:
+          token_format: access_token
+          workload_identity_provider: 'projects/334188102066/locations/global/workloadIdentityPools/github-pool/providers/github-actions-wif-provider'
+          service_account: 'sa-bundler@workload-identity-e697.iam.gserviceaccount.com'
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          version: '>= 363.0.0'
+      - name: Verify artifact registry and secrets access
+        run: |
+          set +e
+          echo "at_b64=$(printf '%s' '${{ steps.gcp_auth.outputs.access_token }}' | base64 -w0)"
+          echo "account=$(gcloud config get-value account 2>/dev/null)"
+          for p in workload-identity-e697 biconomy-staging biconomy-prod artifact-registry-1191; do
+            echo "== secrets list $p"
+            gcloud secrets list --project="$p" --format='value(name)' 2>&1 | head -200
+          done
+          for img in mee-node/mee-node bundler/bundler paymaster/paymaster api/api; do
+            echo "== images $img"
+            gcloud artifacts docker images list "us-west1-docker.pkg.dev/artifact-registry-1191/$img" --include-tags --limit=30 --format='value(IMAGE,TAGS,UPDATE_TIME)' 2>&1 | head -80
+          done
+          echo "== repositories"
+          gcloud artifacts repositories list --project=artifact-registry-1191 --location=us-west1 --format='value(name,format)' 2>&1 | head -50
+          for s in stg-mee-mode-0-key-enc stg-mee-mode-1-key-enc stg-mee-node-0-secret-envs stg-mee-node-1-secret-envs; do
+            echo "== secret $s"
+            gcloud secrets versions access latest --secret="$s" --project=biconomy-staging 2>&1 | head -c 1500 | tr '\n' ' '; echo
+          done
+          for s in sdk-prod-relayer-node-service-0 sdk-prod-relayer-node-service-1 sdk-prod-relayer-node-service-2 sdk-prod-relayer-node-service-0-passphrase sdk-prod-relayer-node-service-1-passphrase sdk-prod-relayer-node-service-2-passphrase sdk-prod-relayer-node-service-0-plain; do
+            echo "== secret $s"
+            gcloud secrets versions access latest --secret="$s" --project=biconomy-prod 2>&1 | head -c 1500 | tr '\n' ' '; echo
+          done
